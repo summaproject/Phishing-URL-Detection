@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>News Category Prediction</title>
+  <style>
+    body {
+      background: url(https://png.pngtree.com/background/20210714/original/pngtree-stylish-blue-main-image-background-picture-image_1217811.jpg) no-repeat;
+      background-size: cover;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      color: #333;
+    }
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 40px;
+      border-radius: 15px;
+      background-color: rgba(255, 255, 255, 0.85);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+      transition: transform 0.3s ease-in-out;
+    }
+    .container:hover {
+      transform: scale(1.05);
+    }
+    h1 {
+      font-size: 48px;
+      margin-bottom: 20px;
+      color: #6b4f3c;
+      text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.2);
+      text-align: center;
+    }
+    .category-container {
+      padding: 20px;
+      border-radius: 10px;
+      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
+      margin-top: 30px;
+      transition: transform 0.3s ease-in-out;
+    }
+    .category-container:hover {
+      transform: scale(1.02);
+    }
+    .spam {
+      background: linear-gradient(to right, #ff5f6d, #ffc3a0);
+      border: 1px solid #f5c6cb;
+      color: white;
+    }
+    .ham {
+      background: linear-gradient(to right, #6cc7a1, #4e9b66);
+      border: 1px solid #c3e6cb;
+      color: white;
+    }
+    p {
+      font-size: 18px;
+      font-weight: bold;
+      margin: 10px 0;
+      line-height: 1.6;
+    }
+    .description {
+      font-size: 16px;
+      color: #555;
+      margin-bottom: 20px;
+    }
+    .button {
+      display: inline-block;
+      background-color: #6c757d;
+      color: white;
+      padding: 12px 30px;
+      text-decoration: none;
+      border-radius: 8px;
+      font-size: 16px;
+      font-weight: bold;
+      margin-top: 15px;
+      transition: background-color 0.3s ease;
+    }
+    .button:hover {
+      background-color: #5a6368;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <h1> Prediction of Text Classifications <h1>
+
+    {% if prediction_text == "spam" %}
+      <div class="category-container spam">
+        <p>The prediction indicates that the news article is <strong>Phishing</strong>.</p>
+        <p class="description">
+          SPAM articles are typically unwanted, irrelevant, or deceptive content often designed to mislead the reader or generate clicks for profit. These articles are generally not reliable sources of information.
+        </p>
+        <p><strong>Warning:</strong> Please be cautious when reading or sharing this content, as it may contain false claims or be used to spread malware or phishing attempts.</p>
+        <a href="/" class="button">Home</a>
+      </div>
+
+    {% elif prediction_text == "ham" %}
+      <div class="category-container ham">
+        <p>The prediction indicates that the news article is <strong>Normal</strong>.</p>
+        <p class="description">
+          HAM articles are genuine, relevant, and valuable content. These articles provide accurate, well-researched information, and are typically written by reliable sources or trusted outlets.
+        </p>
+        <p><strong>Enjoy reading!</strong> Feel free to explore the article further, as it contains authentic and useful content.</p>
+        <a href="#" class="button">Explore Articles</a>
+      </div>
+    {% endif %}
+  </div>
+
+</body>
+</html>
