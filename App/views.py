@@ -6,24 +6,10 @@ from django.contrib.messages.views import SuccessMessageMixin
 from django.views import View
 from django.contrib.auth.decorators import login_required 
 from django.contrib.auth import logout as auth_logout
-import numpy as np
-import joblib
 from .forms import RegisterForm, LoginForm, UpdateUserForm, UpdateProfileForm
 import base64
 from io import BytesIO
-import seaborn as sns
-
-import matplotlib.pyplot as plt
 from django.http import JsonResponse
-
-import tensorflow 
-import pandas as pd
-import numpy as np
-from sklearn.preprocessing import LabelEncoder
-from keras.preprocessing.text import Tokenizer
-from tensorflow.keras.preprocessing.sequence import pad_sequences
-from keras.utils import to_categorical
-from sklearn.model_selection import train_test_split
 
 
 def home(request):
@@ -126,16 +112,183 @@ def profile(request):
 
 
 
+import os
+import requests
 from django.shortcuts import render
-from .models import Prediction
-from transformers import BertTokenizer, BertForSequenceClassification
-import torch
+from .models import Prediction, Prediction1
 
-# Load BERT model and tokenizer
-tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')  
-model = BertForSequenceClassification.from_pretrained('App/saved_url_model') 
+# Global cache for tokenizer and models
+_url_tokenizer = None
+_url_model = None
+_text_tokenizer = None
+_text_model = None
 
-model.eval()
+_loaded_local_url = False
+_loaded_local_text = False
+
+def load_local_models():
+    global _url_tokenizer, _url_model, _text_tokenizer, _text_model
+    global _loaded_local_url, _loaded_local_text
+
+    # Skip loading local models if we are running in Vercel to save memory/avoid crashes
+    if os.environ.get("VERCEL"):
+        return
+
+    try:
+        from transformers import BertTokenizer, BertForSequenceClassification
+        import torch
+
+        # Load URL classification model
+        if not _loaded_local_url:
+            try:
+                _url_tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')
+                # Try both root and App subdirectory for compatibility
+                model_path = 'App/saved_url_model' if os.path.exists('App/saved_url_model') else 'saved_url_model'
+                if os.path.exists(model_path):
+                    _url_model = BertForSequenceClassification.from_pretrained(model_path)
+                    _url_model.eval()
+                    _loaded_local_url = True
+                    print("Local URL classification model loaded successfully.")
+                else:
+                    print(f"Local URL model folder not found at {model_path}.")
+            except Exception as e:
+                print(f"Failed to load local URL model: {e}")
+
+        # Load Text classification model
+        if not _loaded_local_text:
+            try:
+                _text_tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')
+                model_path = 'App/saved_text_model' if os.path.exists('App/saved_text_model') else 'saved_text_model'
+                if os.path.exists(model_path):
+                    _text_model = BertForSequenceClassification.from_pretrained(model_path)
+                    _text_model.eval()
+                    _loaded_local_text = True
+                    print("Local text classification model loaded successfully.")
+                else:
+                    print(f"Local text model folder not found at {model_path}.")
+            except Exception as e:
+                print(f"Failed to load local text model: {e}")
+    except ImportError:
+        print("transformers or torch not installed. Running in serverless/API-only mode.")
+
+# Initial try to load local models
+load_local_models()
+
+def query_huggingface_api(text, model_id):
+    """
+    Sends a query to the Hugging Face Inference API.
+    """
+    try:
+        api_url = f"https://api-inference.huggingface.co/models/{model_id}"
+        headers = {}
+        # Support token authentication if configured in environment variables
+        hf_token = os.environ.get("HF_API_KEY")
+        if hf_token:
+            headers["Authorization"] = f"Bearer {hf_token}"
+            
+        response = requests.post(api_url, headers=headers, json={"inputs": text}, timeout=8)
+        if response.status_code == 200:
+            res = response.json()
+            # Standard sequence classification API returns [[{"label": "...", "score": ...}, ...]]
+            if isinstance(res, list) and len(res) > 0:
+                predictions = res[0]
+                if isinstance(predictions, list) and len(predictions) > 0:
+                    best_match = max(predictions, key=lambda x: x.get("score", 0))
+                    return best_match.get("label", "").lower()
+            elif isinstance(res, dict) and "error" in res:
+                print(f"Hugging Face API returned error: {res['error']}")
+        else:
+            print(f"Hugging Face API responded with status {response.status_code}: {response.text}")
+    except Exception as e:
+        print(f"Hugging Face API exception: {e}")
+    return None
+
+def predict_url(text):
+    # Try local BERT URL model first
+    if _loaded_local_url:
+        try:
+            import torch
+            inputs = _url_tokenizer(text, return_tensors="pt", truncation=True, padding=True, max_length=128)
+            with torch.no_grad():
+                outputs = _url_model(**inputs)
+            predicted_class_id = torch.argmax(outputs.logits, dim=1).item()
+            label_map = {
+                0: "benign",
+                1: "defacement",
+                2: "malware",
+                3: "phishing"
+            }
+            return label_map.get(predicted_class_id, "benign")
+        except Exception as e:
+            print(f"Error running local URL model: {e}")
+
+    # Fallback 1: Query Hugging Face Inference API
+    # Using 'r3ddkahili/final-complete-malicious-url-model' (benign, defacement, malware, phishing)
+    hf_label = query_huggingface_api(text, "r3ddkahili/final-complete-malicious-url-model")
+    if hf_label:
+        # Check standard labels
+        mapping = {
+            "label_0": "benign",
+            "label_1": "defacement",
+            "label_2": "malware",
+            "label_3": "phishing"
+        }
+        for k, v in mapping.items():
+            if k in hf_label:
+                return v
+        for v in mapping.values():
+            if v in hf_label:
+                return v
+        return hf_label
+
+    # Fallback 2: Basic Heuristics (no network dependencies)
+    low_text = text.lower()
+    if any(kw in low_text for kw in ["login", "signin", "verify", "secure", "bank", "account", "update", "paypal"]):
+        return "phishing"
+    if any(kw in low_text for kw in [".exe", ".zip", ".scr", ".rar", "download"]):
+        return "malware"
+    if any(kw in low_text for kw in ["index.php", "wp-content", "admin"]):
+        return "defacement"
+    return "benign"
+
+def predict_text(text):
+    # Try local BERT Text model first
+    if _loaded_local_text:
+        try:
+            import torch
+            inputs = _text_tokenizer(text, return_tensors="pt", truncation=True, padding=True, max_length=128)
+            with torch.no_grad():
+                outputs = _text_model(**inputs)
+            predicted_class_id = torch.argmax(outputs.logits, dim=1).item()
+            label_map = {
+                0: "ham",
+                1: "spam"
+            }
+            return label_map.get(predicted_class_id, "ham")
+        except Exception as e:
+            print(f"Error running local text model: {e}")
+
+    # Fallback 1: Query Hugging Face Inference API
+    # Using 'mrm8488/bert-tiny-finetuned-sms-spam-detection'
+    hf_label = query_huggingface_api(text, "mrm8488/bert-tiny-finetuned-sms-spam-detection")
+    if hf_label:
+        mapping = {
+            "label_0": "ham",
+            "label_1": "spam"
+        }
+        for k, v in mapping.items():
+            if k in hf_label:
+                return v
+        for v in mapping.values():
+            if v in hf_label:
+                return v
+        return hf_label
+
+    # Fallback 2: Basic Heuristics
+    low_text = text.lower()
+    if any(kw in low_text for kw in ["win", "prize", "cash", "urgent", "claim", "free", "award", "gift", "offer"]):
+        return "spam"
+    return "ham"
 
 def Deploy(request): 
     if request.method == "POST":
@@ -150,47 +303,14 @@ def Deploy(request):
 
         print(result)
 
-      
-        inputs = tokenizer(result, return_tensors="pt", truncation=True, padding=True, max_length=128)
-
-        with torch.no_grad():
-            outputs = model(**inputs)
-        
-
-        predicted_class_id = torch.argmax(outputs.logits, dim=1).item()
-
-     
-        label_map = {
-            0: "benign",
-            1: "defacement",
-            2: "malware",
-            3: "phishing",
-        }
-        predicted_class = label_map.get(predicted_class_id, "unknown")
-
-        print(f"Predicted Label: {predicted_class}")
+        predicted_class = predict_url(result)
+        print(f"Predicted URL Label: {predicted_class}")
 
         Prediction.objects.create(input_text=result, output_label=predicted_class)
         
         return render(request, 'app/output.html', {"prediction_text":predicted_class})
     else:
         return render (request, 'app/Deploy.html')
-
-
-
-
-
-
-from django.shortcuts import render
-from .models import Prediction
-from transformers import BertTokenizer, BertForSequenceClassification
-import torch
-from .models import Prediction1
-# Load BERT model and tokenizer
-tokenizer = BertTokenizer.from_pretrained('bert-base-uncased')  
-model = BertForSequenceClassification.from_pretrained('App/saved_text_model') 
-
-model.eval()
 
 def Deploy1(request): 
     if request.method == "POST":
@@ -205,26 +325,10 @@ def Deploy1(request):
 
         print(result)
 
-      
-        inputs = tokenizer(result, return_tensors="pt", truncation=True, padding=True, max_length=128)
+        predicted_class = predict_text(result)
+        print(f"Predicted Text Label: {predicted_class}")
 
-        with torch.no_grad():
-            outputs = model(**inputs)
-        
-
-        predicted_class_id = torch.argmax(outputs.logits, dim=1).item()
-
-     
-        label_map = {
-            0: "ham",
-            1: "spam",
-         
-        }
-        predicted_class = label_map.get(predicted_class_id, "unknown")
-
-        print(f"Predicted Label: {predicted_class}")
-
-        Prediction.objects.create(input_text=result, output_label=predicted_class)
+        Prediction1.objects.create(input_text=result, output_label=predicted_class)
         
         return render(request, 'app/output1.html', {"prediction_text":predicted_class})
     else:
